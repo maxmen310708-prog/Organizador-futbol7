@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Organizador Fútbol 7</title>
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#17221b;background:#f2f6f2}
+body{margin:0;padding:20px}.wrap{max-width:760px;margin:auto}
+header,.panel{background:white;border-radius:18px;padding:20px;margin:0 0 16px;box-shadow:0 3px 18px #17351a12}
+h1{margin:0 0 6px}h2{font-size:1.15rem;margin:0 0 12px}
+.sub{color:#617064;margin:0}.status{font-size:.9rem;color:#526357;margin-top:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+label{display:block;font-weight:600;margin:8px 0 5px}
+input,select,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #ccd8ce;width:100%;box-sizing:border-box}
+button{background:#176b37;color:white;border:0;font-weight:700;cursor:pointer;margin-top:10px}
+button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#e7efe9;color:#194b2d}
+.counts{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.count{background:#f1f6f1;border-radius:12px;padding:10px}.count b{display:block;font-size:1.3rem}
+ul{padding-left:22px;margin:8px 0}.teams{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.team{background:#f4f7f4;padding:14px;border-radius:12px}.team h3{margin:0 0 8px}
+.small{font-size:.88rem;color:#617064}.error{color:#a12b2b}.ok{color:#176b37}
+@media(max-width:560px){.grid,.teams{grid-template-columns:1fr}body{padding:12px}}
+</style>
+</head>
+<body><main class="wrap">
+<header><h1>⚽ Organizador Fútbol 7</h1><p class="sub">14 jugadores · 2 equipos de 7 · sorteo aleatorio</p><div id="status" class="status">Conectando…</div></header>
+<section class="panel">
+<h2>Anotarse</h2>
+<label for="name">Tu nombre</label><input id="name" maxlength="30" placeholder="Ej.: Martín">
+<label for="position">Posición</label><select id="position">
+<option value="Arquero">Arquero</option><option value="Defensor">Defensor</option><option value="Mediocampista">Mediocampista</option><option value="Delantero">Delantero</option>
+</select>
+<button id="signup" disabled>Anotarme</button><button id="cancel" class="secondary" disabled>Cancelar mi inscripción</button>
+<p id="message" class="small" aria-live="polite"></p>
+</section>
+<section class="panel"><h2>Lista de inscriptos</h2>
+<div class="counts" id="counts"></div><ol id="players"><li>Cargando…</li></ol>
+<p id="total" class="small"></p><button id="draw" disabled>Sortear equipos</button>
+<p class="small">El sorteo se guarda y todos ven el mismo resultado. Si ya existe un sorteo, no se reemplaza.</p>
+</section>
+<section class="panel"><h2>Equipos</h2><div id="teams" class="teams"><p class="small">El sorteo todavía no está disponible.</p></div></section>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getDatabase, ref, onValue, runTransaction, set, remove } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDJsMViD7h3HRsPp17aI75gYXueuH6oofU",
+  authDomain: "futbol-83109.firebaseapp.com",
+  databaseURL: "https://futbol-83109-default-rtdb.firebaseio.com",
+  projectId: "futbol-83109",
+  storageBucket: "futbol-83109.firebasestorage.app",
+  messagingSenderId: "815573670365",
+  appId: "1:815573670365:web:bd7eabe92b84f7ab5cbe34",
+  measurementId: "G-Y23VC0RP5G"
+};
+const capacities = {Arquero:2,Defensor:4,Mediocampista:6,Delantero:2};
+const $ = id => document.getElementById(id);
+let db, uid, registrations = {}, savedDraw = null;
+const status = (s, cls="") => { $("status").textContent=s; $("status").className="status "+cls; };
+function render(){
+ const entries=Object.entries(registrations).map(([id,p])=>({...p,id}));
+ const total=entries.length;
+ $("counts").innerHTML=Object.entries(capacities).map(([p,n])=>`<div class="count">${p}<b>${entries.filter(x=>x.position===p).length}/${n}</b></div>`).join("");
+ $("players").innerHTML=entries.length?entries.sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<li>${escapeHtml(p.name)} <span class="small">— ${p.position}</span></li>`).join(""):"<li>Todavía no hay inscriptos.</li>";
+ $("total").textContent=`${total} de 14 lugares ocupados.`;
+ $("signup").disabled=!uid || total>=14 || Boolean(registrations[uid]) || Boolean(savedDraw);
+ $("cancel").disabled=!uid || !registrations[uid] || Boolean(savedDraw);
+ $("draw").disabled=!uid || total!==14 || Boolean(savedDraw);
+ if(savedDraw){
+   $("teams").innerHTML=["Equipo A","Equipo B"].map((t,i)=>`<div class="team"><h3>${t}</h3><ol>${savedDraw[i===0?"A":"B"].map(p=>`<li>${escapeHtml(p.name)} <span class="small">— ${p.position}</span></li>`).join("")}</ol></div>`).join("");
+ } else $("teams").innerHTML='<p class="small">El sorteo todavía no está disponible.</p>';
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+try{
+ const app=initializeApp(firebaseConfig); const auth=getAuth(app); db=getDatabase(app);
+ await signInAnonymously(auth);
+ auth.onAuthStateChanged(user=>{if(user){uid=user.uid;status("Conectado. Las inscripciones se actualizan en tiempo real.","ok");render();}});
+ onValue(ref(db,"games/default/registrations"),snap=>{registrations=snap.val()||{};render();});
+ onValue(ref(db,"games/default/draw"),snap=>{savedDraw=snap.val()||null;render();});
+ $("signup").disabled=false;
+}catch(e){status("No se pudo conectar: "+e.message,"error");$("message").textContent="Revisá que la autenticación anónima y Realtime Database estén habilitadas.";}
+$("signup").onclick=async()=>{
+ const name=$("name").value.trim(), position=$("position").value;
+ if(!name){$("message").textContent="Escribí tu nombre.";return;}
+ try{
+  const result=await runTransaction(ref(db,"games/default/registrations"),current=>{
+   current=current||{}; if(current[uid]||Object.keys(current).length>=14)return;
+   const used=Object.values(current).filter(p=>p.position===position).length;
+   if(used>=capacities[position])return;
+   current[uid]={name,position,createdAt:Date.now()}; return current;
+  });
+  $("message").textContent=result.committed?"¡Inscripción guardada!": "No se pudo anotar: ya estás inscripto, se llenó el cupo o el sorteo ya se realizó.";
+ }catch(e){$("message").textContent="Error al guardar: "+e.message;}
+};
+$("cancel").onclick=async()=>{try{await remove(ref(db,"games/default/registrations/"+uid));$("message").textContent="Inscripción cancelada.";}catch(e){$("message").textContent=e.message;}};
+$("draw").onclick=async()=>{
+ const players=Object.values(registrations);
+ if(players.length!==14)return;
+ for(let i=players.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[players[i],players[j]]=[players[j],players[i]];}
+ const payload={A:players.slice(0,7),B:players.slice(7),createdAt:Date.now()};
+ try{const result=await runTransaction(ref(db,"games/default/draw"),current=>current||payload);$("message").textContent=result.committed?"Sorteo guardado para todos.":"Ya existe un sorteo guardado.";}
+ catch(e){$("message").textContent="No se pudo guardar el sorteo: "+e.message;}
+};
+</script></body></html>
